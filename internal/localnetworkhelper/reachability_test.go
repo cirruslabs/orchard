@@ -1,23 +1,29 @@
 //go:build unix
 
-package localnetworkhelper
+package localnetworkhelper_test
 
 import (
 	"context"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cirruslabs/orchard/internal/localnetworkhelper"
 )
 
 func TestOversizedDialErrorDoesNotStopResponseReader(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	helper, err := New(ctx)
+	helper, err := localnetworkhelper.New(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer helper.Close()
+	defer func() {
+		if err := helper.Close(); err != nil {
+			t.Errorf("close helper: %v", err)
+		}
+	}()
 
 	// The helper's dial error includes the invalid host and exceeds one
 	// response read. The caller must receive that error, not time out.
