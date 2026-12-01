@@ -3,14 +3,20 @@ package get_test
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/cirruslabs/orchard/internal/command/get"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type closedWriter struct{}
+
+func (closedWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 func TestGetWorkerUsage(t *testing.T) {
 	const name = "alder"
@@ -22,10 +28,10 @@ func TestGetWorkerUsage(t *testing.T) {
 		{"worker":"alder","status":"running",
 		 "resources":{"build-licenses":1,"org.cirruslabs.memory-mib":24576,"org.cirruslabs.tart-vms":1}},
 		{"worker":"alder","status":"failed","conditions":[{"type":"scheduled","state":"true"}],
-		 "resources":{"build-licenses":2,"retired-license":1}},
+		 "resources":{"build-licenses":2,"retired\nlicense\u001b":1,"retired\\nlicense":2}},
 		{"worker":"alder","conditions":[{"type":"scheduled","state":"false"}],
 		 "resources":{"org.cirruslabs.memory-mib":16384}},
-		{"worker":"alder","status":"running","resources":{}},
+		{"worker":"alder","status":"running","assignedCPU":4,"assignedMemory":8192,"resources":{}},
 		{"worker":"birch","status":"running","resources":{"org.cirruslabs.tart-vms":1}}
 	]`
 	for _, tc := range []struct {
@@ -33,27 +39,27 @@ func TestGetWorkerUsage(t *testing.T) {
 		args        []string
 		wantVMReads int
 		listFails   bool
+		writeFails  bool
 	}{
 		{name: "default", args: []string{name}},
 		{name: "field", args: []string{"alder/name", flag}},
 		{name: "reservations", args: []string{flag, name}, wantVMReads: 1},
 		{name: "list error", args: []string{name, flag}, wantVMReads: 1, listFails: true},
+		{name: "usage write error", args: []string{name, flag}, wantVMReads: 1, writeFails: true},
+		{name: "default write error", args: []string{name}, writeFails: true},
+		{name: "field write error", args: []string{"alder/name", flag}, writeFails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var workerReads, vmReads int
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet {
-					t.Errorf("unexpected method %s", r.Method)
-				}
+				assert.Equal(t, http.MethodGet, r.Method)
 				switch r.URL.Path {
 				case "/v1/workers/alder":
 					workerReads++
 					fmt.Fprint(w, worker)
 				case "/v1/vms":
 					vmReads++
-					if r.URL.Query().Get("filter") != "worker=alder" {
-						t.Errorf("unexpected VM filter %q", r.URL.RawQuery)
-					}
+					assert.Equal(t, "worker=alder", r.URL.Query().Get("filter"))
 					if tc.listFails {
 						http.Error(w, "VM listing unavailable", http.StatusServiceUnavailable)
 						return
@@ -72,11 +78,18 @@ func TestGetWorkerUsage(t *testing.T) {
 			cmd.SilenceErrors, cmd.SilenceUsage = true, true
 			var output bytes.Buffer
 			cmd.SetOut(&output)
+			if tc.writeFails {
+				cmd.SetOut(closedWriter{})
+			}
 			cmd.SetArgs(append([]string{"worker"}, tc.args...))
 			err := cmd.Execute()
 			server.Close()
 			require.Equal(t, 1, workerReads)
 			require.Equal(t, tc.wantVMReads, vmReads)
+			if tc.writeFails {
+				require.ErrorIs(t, err, io.ErrClosedPipe)
+				return
+			}
 			if tc.listFails {
 				require.Error(t, err)
 				require.Empty(t, output.String())
@@ -97,7 +110,8 @@ func TestGetWorkerUsage(t *testing.T) {
 					org.cirruslabs.logical-cores 12 0 12
 					org.cirruslabs.memory-mib 32768 24576 8192
 					org.cirruslabs.tart-vms 2 1 1
-					retired-license 0 1 0`), strings.Fields(usage))
+					retired\nlicense\x1b 0 1 0
+					retired\\nlicense 0 2 0`), strings.Fields(usage))
 			}
 		})
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,9 +61,8 @@ func runGetWorker(cmd *cobra.Command, args []string, showUsage bool) error {
 				ErrGetFailed, strings.Join(path, "/"))
 		}
 
-		fmt.Fprintln(cmd.OutOrStdout(), result)
-
-		return nil
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), result)
+		return err
 	}
 
 	table := uitable.New()
@@ -99,13 +99,12 @@ func runGetWorker(cmd *cobra.Command, args []string, showUsage bool) error {
 			return err
 		}
 
-		fmt.Fprintf(cmd.OutOrStdout(), "%s\n\n%s\n", table, workerResourceUsage(worker.Resources, vms))
-		return nil
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s\n\n%s\n", table, workerResourceUsage(worker.Resources, vms))
+		return err
 	}
 
-	fmt.Fprintln(cmd.OutOrStdout(), table)
-
-	return nil
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), table)
+	return err
 }
 
 func workerResourceUsage(advertised v1.Resources, vms []v1.VM) *uitable.Table {
@@ -120,7 +119,8 @@ func workerResourceUsage(advertised v1.Resources, vms []v1.VM) *uitable.Table {
 	table := uitable.New()
 	table.AddRow("Resource", "Advertised", "Reserved", "Available")
 	for _, name := range slices.Sorted(maps.Keys(available)) {
-		table.AddRow(name, advertised[name], reserved[name], available[name])
+		quoted := strconv.Quote(name)
+		table.AddRow(quoted[1:len(quoted)-1], advertised[name], reserved[name], available[name])
 	}
 	return table
 }
