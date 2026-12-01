@@ -1,4 +1,4 @@
-package get
+package get_test
 
 import (
 	"bytes"
@@ -8,15 +8,23 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cirruslabs/orchard/internal/command/get"
 	"github.com/stretchr/testify/require"
 )
 
 func TestGetWorkerUsage(t *testing.T) {
-	const worker = `{"name":"alder","resources":{"build-licenses":2,"logical-cores":12,"memory-mib":32768,"org.cirruslabs.tart-vms":2}}`
+	const name = "alder"
+	const flag = "--show-usage"
+	const worker = `{"name":"alder","resources":{
+		"build-licenses":2,"org.cirruslabs.logical-cores":12,"org.cirruslabs.memory-mib":32768,"org.cirruslabs.tart-vms":2
+	}}`
 	const vms = `[
-		{"worker":"alder","status":"running","resources":{"memory-mib":24576,"org.cirruslabs.tart-vms":1}},
-		{"worker":"alder","status":"failed","conditions":[{"type":"scheduled","state":"true"}],"resources":{"build-licenses":3,"retired-license":1}},
-		{"worker":"alder","conditions":[{"type":"scheduled","state":"false"}],"resources":{"memory-mib":16384}},
+		{"worker":"alder","status":"running",
+		 "resources":{"build-licenses":1,"org.cirruslabs.memory-mib":24576,"org.cirruslabs.tart-vms":1}},
+		{"worker":"alder","status":"failed","conditions":[{"type":"scheduled","state":"true"}],
+		 "resources":{"build-licenses":2,"retired-license":1}},
+		{"worker":"alder","conditions":[{"type":"scheduled","state":"false"}],
+		 "resources":{"org.cirruslabs.memory-mib":16384}},
 		{"worker":"alder","status":"running","resources":{}},
 		{"worker":"birch","status":"running","resources":{"org.cirruslabs.tart-vms":1}}
 	]`
@@ -26,10 +34,10 @@ func TestGetWorkerUsage(t *testing.T) {
 		wantVMReads int
 		listFails   bool
 	}{
-		{name: "default", args: []string{"worker", "alder"}},
-		{name: "field", args: []string{"worker", "alder/name", "--show-usage"}},
-		{name: "reservations", args: []string{"worker", "--show-usage", "alder"}, wantVMReads: 1},
-		{name: "list error", args: []string{"worker", "alder", "--show-usage"}, wantVMReads: 1, listFails: true},
+		{name: "default", args: []string{name}},
+		{name: "field", args: []string{"alder/name", flag}},
+		{name: "reservations", args: []string{flag, name}, wantVMReads: 1},
+		{name: "list error", args: []string{name, flag}, wantVMReads: 1, listFails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var workerReads, vmReads int
@@ -60,11 +68,11 @@ func TestGetWorkerUsage(t *testing.T) {
 			t.Setenv("ORCHARD_URL", server.URL)
 			t.Setenv("ORCHARD_SERVICE_ACCOUNT_NAME", "")
 			t.Setenv("ORCHARD_SERVICE_ACCOUNT_TOKEN", "")
-			cmd := NewCommand()
+			cmd := get.NewCommand()
 			cmd.SilenceErrors, cmd.SilenceUsage = true, true
 			var output bytes.Buffer
 			cmd.SetOut(&output)
-			cmd.SetArgs(tc.args)
+			cmd.SetArgs(append([]string{"worker"}, tc.args...))
 			err := cmd.Execute()
 			server.Close()
 			require.Equal(t, 1, workerReads)
@@ -77,7 +85,7 @@ func TestGetWorkerUsage(t *testing.T) {
 			require.NoError(t, err)
 			switch tc.name {
 			case "default":
-				require.Contains(t, output.String(), "memory-mib: 32768")
+				require.Contains(t, output.String(), "org.cirruslabs.memory-mib: 32768")
 				require.NotContains(t, output.String(), "Reserved")
 			case "field":
 				require.Equal(t, "alder\n", output.String())
@@ -86,8 +94,8 @@ func TestGetWorkerUsage(t *testing.T) {
 				require.True(t, ok)
 				require.Equal(t, strings.Fields(`Resource Advertised Reserved Available
 					build-licenses 2 3 0
-					logical-cores 12 0 12
-					memory-mib 32768 24576 8192
+					org.cirruslabs.logical-cores 12 0 12
+					org.cirruslabs.memory-mib 32768 24576 8192
 					org.cirruslabs.tart-vms 2 1 1
 					retired-license 0 1 0`), strings.Fields(usage))
 			}
