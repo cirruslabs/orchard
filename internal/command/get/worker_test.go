@@ -28,7 +28,7 @@ func TestGetWorkerUsage(t *testing.T) {
 		{"worker":"alder","status":"running",
 		 "resources":{"build-licenses":1,"org.cirruslabs.memory-mib":24576,"org.cirruslabs.tart-vms":1}},
 		{"worker":"alder","status":"failed","conditions":[{"type":"scheduled","state":"true"}],
-		 "resources":{"build-licenses":2,"retired\nlicense\u001b":1,"retired\\nlicense":2}},
+		 "resources":{"":1,"build-licenses":2,"license":1,"license ":2,"retired\nlicense\u001b":1,"retired\\nlicense":2}},
 		{"worker":"alder","conditions":[{"type":"scheduled","state":"false"}],
 		 "resources":{"org.cirruslabs.memory-mib":16384}},
 		{"worker":"alder","status":"running","assignedCPU":4,"assignedMemory":8192,"resources":{}},
@@ -105,8 +105,12 @@ func TestGetWorkerUsage(t *testing.T) {
 			case "reservations":
 				_, usage, ok := strings.Cut(output.String(), "\n\n")
 				require.True(t, ok)
+				require.Contains(t, usage, `"license "`)
 				require.Equal(t, strings.Fields(`Resource Advertised Reserved Available
+					"" 0 1 0
 					build-licenses 2 3 0
+					license 0 1 0
+					"license " 0 2 0
 					org.cirruslabs.logical-cores 12 0 12
 					org.cirruslabs.memory-mib 32768 24576 8192
 					org.cirruslabs.tart-vms 2 1 1

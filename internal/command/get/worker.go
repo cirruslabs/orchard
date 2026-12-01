@@ -119,8 +119,12 @@ func workerResourceUsage(advertised v1.Resources, vms []v1.VM) *uitable.Table {
 	table := uitable.New()
 	table.AddRow("Resource", "Advertised", "Reserved", "Available")
 	for _, name := range slices.Sorted(maps.Keys(available)) {
-		quoted := strconv.Quote(name)
-		table.AddRow(quoted[1:len(quoted)-1], advertised[name], reserved[name], available[name])
+		displayName := strconv.Quote(name)
+		// Keep delimiters when table padding could hide the name or its outer spaces.
+		if name != "" && strings.TrimSpace(name) == name {
+			displayName = displayName[1 : len(displayName)-1]
+		}
+		table.AddRow(displayName, advertised[name], reserved[name], available[name])
 	}
 	return table
 }
