@@ -103,20 +103,35 @@ func TestGetWorkerUsage(t *testing.T) {
 			case "field":
 				require.Equal(t, "alder\n", output.String())
 			case "reservations":
-				_, usage, ok := strings.Cut(output.String(), "\n\n")
-				require.True(t, ok)
-				require.Contains(t, usage, `"license "`)
-				require.Equal(t, strings.Fields(`Resource Advertised Reserved Available
-					"" 0 1 0
-					build-licenses 2 3 0
-					license 0 1 0
-					"license " 0 2 0
-					org.cirruslabs.logical-cores 12 0 12
-					org.cirruslabs.memory-mib 32768 24576 8192
-					org.cirruslabs.tart-vms 2 1 1
-					retired\nlicense\x1b 0 1 0
-					retired\\nlicense 0 2 0`), strings.Fields(usage))
+				requireUsageTable(t, output.String())
 			}
 		})
 	}
+}
+
+func requireUsageTable(t *testing.T, output string) {
+	t.Helper()
+	_, usage, ok := strings.Cut(output, "\n\n")
+	require.True(t, ok)
+
+	var rows [][]string
+	for line := range strings.SplitSeq(strings.TrimSuffix(usage, "\n"), "\n") {
+		cells := strings.Split(line, "\t")
+		for i := range cells {
+			cells[i] = strings.TrimRight(cells[i], " ")
+		}
+		rows = append(rows, cells)
+	}
+	require.Equal(t, [][]string{
+		{"Resource", "Advertised", "Reserved", "Available"},
+		{`""`, "0", "1", "0"},
+		{"build-licenses", "2", "3", "0"},
+		{"license", "0", "1", "0"},
+		{`"license "`, "0", "2", "0"},
+		{"org.cirruslabs.logical-cores", "12", "0", "12"},
+		{"org.cirruslabs.memory-mib", "32768", "24576", "8192"},
+		{"org.cirruslabs.tart-vms", "2", "1", "1"},
+		{`retired\nlicense\x1b`, "0", "1", "0"},
+		{`retired\\nlicense`, "0", "2", "0"},
+	}, rows)
 }
