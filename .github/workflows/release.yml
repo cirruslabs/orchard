@@ -52,6 +52,7 @@ jobs:
           git -C "$tap" fetch --depth=1 origin "$TAP_COMMIT"
           git -C "$tap" checkout --detach "$TAP_COMMIT"
           test "$(git -C "$tap" rev-parse HEAD)" = "$TAP_COMMIT"
+          brew trust --formula openai/tools/orchard
           brew info --json=v2 openai/tools/orchard > signing-report/formula.json
           python3 - <<'PYTHON'
           import json
