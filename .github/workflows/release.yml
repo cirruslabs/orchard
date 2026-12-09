@@ -28,7 +28,7 @@ jobs:
             test "$(wc -l < "$name.sha256" | tr -d ' ')" = 1
             shasum -a 256 --check "$name.sha256"
             chmod 755 "$name"
-            codesign -d -r- "$name" 2> "$name.requirement.txt"
+            codesign -d -r- "$name" > "$name.requirement.txt" 2>&1
             grep -F 'certificate 1[field.1.2.840.113635.100.6.2.6]' "$name.requirement.txt"
             codesign --verify --strict --verbose=2 "$name"
             codesign --verify --strict --verbose=2 -R='identifier orchard and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"' "$name"
@@ -43,7 +43,7 @@ jobs:
         env:
           HOMEBREW_NO_ANALYTICS: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
-          TAP_COMMIT: d1669afd0e0a9d5f6d629a83babaf86ec3578966
+          TAP_COMMIT: cba8dd097157ed40429d43698708ffdbd36f71c9
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: |
           set -euo pipefail
