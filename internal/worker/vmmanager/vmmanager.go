@@ -16,13 +16,25 @@ import (
 )
 
 type VM interface {
+	vmNetwork
+	vmLifecycle
+
 	Resource() v1.VM
 	SetResource(vmResource v1.VM)
-	UpdateSoftnetPolicy(ctx context.Context, allow []string, block []string) error
 	OnDiskName() ondiskname.OnDiskName
 	ImageFQN() *string
-	EndpointSet() *endpoint.Set
 	HostProcessSet() *hostprocess.Set
+}
+
+type vmNetwork interface {
+	UpdateSoftnetPolicy(ctx context.Context, allow []string, block []string) error
+	SetWireGuard(ctx context.Context, wireGuard v1.WireGuardSpec) (*v1.WireGuardStatus, error)
+	ClearWireGuard(ctx context.Context) error
+	EndpointSet() *endpoint.Set
+	IP(ctx context.Context) (string, error)
+}
+
+type vmLifecycle interface {
 	Started() bool
 	Status() v1.VMStatus
 	StatusMessage() string
@@ -32,7 +44,6 @@ type VM interface {
 
 	Start(eventStreamer *client.EventStreamer)
 	Suspend() <-chan error
-	IP(ctx context.Context) (string, error)
 	Stop() <-chan error
 	Delete() error
 }
