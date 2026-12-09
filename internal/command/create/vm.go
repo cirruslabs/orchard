@@ -61,8 +61,10 @@ func newCreateVMCommand() *cobra.Command {
 		"clusters", v1.ArchitectureARM64, v1.ArchitectureAMD64))
 	command.Flags().StringVar(&vmRuntimeRaw, "runtime", string(v1.RuntimeTart), fmt.Sprintf("runtime to use "+
 		"for this VM: %q or %q; ensures the VM is scheduled on a runtime-compatible node", v1.RuntimeTart, v1.RuntimeVetu))
-	command.Flags().Uint64Var(&cpu, "cpu", 4, "number of CPUs to use")
-	command.Flags().Uint64Var(&memory, "memory", 8*1024, "megabytes of memory to use")
+	command.Flags().Uint64Var(&cpu, "cpu", 0, "number of CPUs to use "+
+		"(defaults to the \"--default-cpu\" of the worker that runs the VM)")
+	command.Flags().Uint64Var(&memory, "memory", 0, "megabytes of memory to use "+
+		"(defaults to the \"--default-memory\" of the worker that runs the VM)")
 	command.Flags().Uint64Var(&diskSize, "disk-size", 0, "resize the VMs disk to the specified size in GB "+
 		"(no resizing is done by default and VM's image default size is used)")
 	command.Flags().StringVar(&rootDiskOpts, "root-disk-opts", "", "options for the VM's root disk, "+
