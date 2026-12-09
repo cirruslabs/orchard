@@ -35,7 +35,7 @@ func TestVMStatusTransitionsAreVisibleAtDefaultLogLevel(t *testing.T) {
 	for i, entry := range entries {
 		require.Equal(t, "VM status changed", entry.Message)
 		require.Equal(t, zap.InfoLevel, entry.Level)
-		require.Equal(t, map[string]interface{}{
+		require.Equal(t, map[string]any{
 			"vm":              "test-vm",
 			"on_disk_name":    id.String(),
 			"previous_status": previous,
