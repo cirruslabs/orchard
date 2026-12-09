@@ -28,16 +28,16 @@ func TestIPRequestHonorsWaitBudget(t *testing.T) {
 		{name: "long-wait", wait: 120, timeout: defaultHTTPTimeout, want: 150 * time.Second},
 		{name: "maximum-wait", wait: 65535, timeout: defaultHTTPTimeout, want: 65565 * time.Second},
 		{name: "no-wait", timeout: defaultHTTPTimeout, want: defaultHTTPTimeout},
+		{name: "no-wait-short-client-timeout", timeout: 5 * time.Second, want: 5 * time.Second},
+		{name: "no-wait-disabled-client-timeout"},
 		{name: "longer-client-timeout", wait: 120, timeout: 5 * time.Minute, want: 5 * time.Minute},
 		{name: "disabled-client-timeout", wait: 120},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			client, err := New(WithAddress("http://localhost"))
-			require.NoError(t, err)
-			client.httpClient.Timeout = test.timeout
 			var deadline time.Time
 			var hasDeadline bool
-			client.httpClient.Transport = ipWaitTransport(func(request *http.Request) (*http.Response, error) {
+			httpClient := &http.Client{Timeout: test.timeout}
+			httpClient.Transport = ipWaitTransport(func(request *http.Request) (*http.Response, error) {
 				require.Equal(t, "/v1/vms/synthetic-vm/ip", request.URL.Path)
 				deadline, hasDeadline = request.Context().Deadline()
 				return &http.Response{
@@ -45,6 +45,8 @@ func TestIPRequestHonorsWaitBudget(t *testing.T) {
 					Body:       io.NopCloser(strings.NewReader(`{"ip":"192.0.2.7"}`)), Header: make(http.Header),
 				}, nil
 			})
+			client, err := New(WithAddress("http://localhost"), WithHTTPClient(httpClient))
+			require.NoError(t, err)
 			before := time.Now()
 			ip, err := client.VMs().IP(t.Context(), "synthetic-vm", test.wait)
 			after := time.Now()

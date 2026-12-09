@@ -14,7 +14,7 @@ func TestHTTPClientForWaitHonorsWait(t *testing.T) {
 	devClient, err := New(WithAddress("http://localhost"))
 	require.NoError(t, err)
 
-	httpClient := devClient.httpClientForWait(map[string]string{waitParameterName: "120"})
+	httpClient := devClient.httpClientForWait(map[string]string{waitParameterName: "120"}, true)
 
 	require.Equal(t, 150*time.Second, httpClient.Timeout)
 	require.Same(t, devClient.httpClient.Transport, httpClient.Transport)
@@ -63,4 +63,13 @@ func TestExecSessionBuildsQuery(t *testing.T) {
 	require.Equal(t, []string{"hello"}, query["env[GREETING]"])
 	require.Equal(t, []string{"/tmp"}, query["workdir"])
 	require.Equal(t, []string{"7"}, query[waitParameterName])
+}
+
+func TestWebSocketZeroWaitPreservesExistingAllowance(t *testing.T) {
+	devClient, err := New(WithAddress("http://localhost"))
+	require.NoError(t, err)
+	devClient.httpClient.Timeout = 5 * time.Second
+	selected := devClient.httpClientForWait(map[string]string{waitParameterName: "0"}, true)
+	require.Equal(t, defaultHTTPTimeout, selected.Timeout)
+	require.Equal(t, 5*time.Second, devClient.httpClient.Timeout)
 }

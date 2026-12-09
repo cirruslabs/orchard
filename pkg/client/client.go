@@ -223,7 +223,7 @@ func (client *Client) requestWithHeaders(
 
 	client.modifyHeader(request.Header)
 
-	response, err := client.httpClientForWait(params).Do(request)
+	response, err := client.httpClientForWait(params, false).Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("%w to make a request: %v", ErrFailed, err)
 	}
@@ -322,7 +322,7 @@ func (client *Client) wsRequestRaw(
 	endpointURL.RawQuery = values.Encode()
 
 	dialOptions := &websocket.DialOptions{
-		HTTPClient: client.httpClientForWait(params),
+		HTTPClient: client.httpClientForWait(params, true),
 		HTTPHeader: make(http.Header),
 	}
 
@@ -405,14 +405,14 @@ func (client *Client) RPC() *RPCService {
 	}
 }
 
-func (client *Client) httpClientForWait(params map[string]string) *http.Client {
+func (client *Client) httpClientForWait(params map[string]string, allowZeroWait bool) *http.Client {
 	waitRaw, ok := params[waitParameterName]
 	if !ok {
 		return client.httpClient
 	}
 
 	waitSeconds, err := strconv.ParseUint(waitRaw, 10, 16)
-	if err != nil {
+	if err != nil || (waitSeconds == 0 && !allowZeroWait) {
 		return client.httpClient
 	}
 
