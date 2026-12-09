@@ -1,9 +1,9 @@
 //go:build unix
 
+//nolint:testpackage // Exercise the internal parser and command help directly.
 package worker
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/cirruslabs/orchard/internal/bootstraptoken"
@@ -27,5 +27,5 @@ func TestWorkerBootstrapTokenGuidance(t *testing.T) {
 
 	flag := newRunCommand().Flags().Lookup("bootstrap-token")
 	require.NotNil(t, flag)
-	require.True(t, strings.Contains(flag.Usage, "not the account name"))
+	require.Contains(t, flag.Usage, "not the account name")
 }

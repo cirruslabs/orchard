@@ -65,7 +65,8 @@ func newRunCommand() *cobra.Command {
 	cmd.Flags().StringVar(&name, "name", "",
 		"name of the worker (defaults to the hostname)")
 	cmd.Flags().StringVar(&bootstrapTokenRaw, "bootstrap-token", "",
-		"the complete token returned by \"orchard get bootstrap-token <worker-service-account>\", not the account name or its raw token")
+		"the complete token returned by \"orchard get bootstrap-token <worker-service-account>\", "+
+			"not the account name or its raw token")
 	cmd.Flags().BoolVar(&bootstrapTokenStdin, "bootstrap-token-stdin", false,
 		"use this flag to provide a bootstrap token via the standard input")
 	cmd.Flags().StringVar(&logFilePath, "log-file", "",
@@ -249,7 +250,8 @@ func runWorker(cmd *cobra.Command, args []string) (err error) {
 func parseWorkerBootstrapToken(raw string) (*bootstraptoken.BootstrapToken, error) {
 	token, err := bootstraptoken.NewFromString(raw)
 	if err != nil {
-		return nil, fmt.Errorf("expected the complete output of orchard get bootstrap-token <worker-service-account>, not a service account name or raw service account token: %w", err)
+		return nil, fmt.Errorf("expected the complete output of orchard get bootstrap-token <worker-service-account>, "+
+			"not a service account name or raw service account token: %w", err)
 	}
 	return token, nil
 }
