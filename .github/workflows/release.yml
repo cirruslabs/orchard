@@ -51,6 +51,11 @@ jobs:
           repositories: homebrew-tools
           permission-contents: write
           permission-pull-requests: write
+      - name: Complete the macOS signing certificate chain
+        run: bash .github/scripts/prepare-signing-certificate.sh
+        env:
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
       - name: Release
         uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7
         with:
@@ -64,8 +69,11 @@ jobs:
           MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
           MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
           MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_P12: ${{ runner.temp }}/orchard-signing.p12
           MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+      - name: Remove the temporary signing certificate
+        if: always()
+        run: rm -f "$RUNNER_TEMP/orchard-signing.p12"
 
   snapshot:
     name: Release Binaries (Dry Run)
