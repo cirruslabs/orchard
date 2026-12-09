@@ -1,20 +1,22 @@
-package context
+package context_test
 
 import (
 	"testing"
 
+	"github.com/cirruslabs/orchard/internal/command/context"
 	"github.com/stretchr/testify/require"
 )
 
 func TestNewDefaultCommandAliases(t *testing.T) {
-	cmd := newDefaultCommand()
+	cmd, _, err := context.NewCommand().Find([]string{"default"})
+	require.NoError(t, err)
 	require.Equal(t, "default NAME", cmd.Use)
 	require.Contains(t, cmd.Aliases, "set")
 	require.Contains(t, cmd.Aliases, "use")
 }
 
 func TestContextCommandFindSubcommand(t *testing.T) {
-	rootCmd := NewCommand()
+	rootCmd := context.NewCommand()
 
 	defaultCmd, _, err := rootCmd.Find([]string{"default"})
 	require.NoError(t, err)
