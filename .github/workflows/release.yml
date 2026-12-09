@@ -1,4 +1,4 @@
-name: Verify the one-time signing correction
+name: Verify signing directly from the saved secret
 
 on:
   workflow_dispatch:
@@ -30,20 +30,6 @@ jobs:
           chmod 755 baseline/orchard
           mkdir canary
           cp baseline/orchard canary/baseline
-      - name: Prepare the completed signing bundle for this canary
-        run: bash .github/scripts/prepare-signing-certificate.sh
-        env:
-          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
-          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: go.mod
-      - name: Seal the original and completed bundles for the existing GitHub secret
-        run: go run .github/scripts/seal-signing-secret.go
-        env:
-          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
-          GITHUB_SECRET_PUBLIC_KEY: 9T5xeLs/ZQeCqvQW+2Z79vUXfhhj1/uxFvwa793RWBc=
-          GITHUB_SECRET_KEY_ID: "3380204578043523366"
       - name: Sign and wait for notarization without publishing a release
         uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7
         with:
@@ -56,11 +42,8 @@ jobs:
           MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
           MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
           MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          MACOS_SIGN_P12: ${{ runner.temp }}/orchard-signing.p12
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
           MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
-      - name: Remove the temporary signing bundle
-        if: always()
-        run: rm -f "$RUNNER_TEMP/orchard-signing.p12"
       - name: Select only executable artifacts
         run: |
           cp dist/orchard-canary-darwin-arm64.tar.gz canary/candidate.tar.gz
@@ -69,14 +52,6 @@ jobs:
           name: orchard-signing-comparison
           path: canary/*
           retention-days: 7
-          if-no-files-found: error
-
-      - name: Upload only GitHub-sealed secret values
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: orchard-sealed-signing-secret
-          path: sealed-secret/*.json
-          retention-days: 1
           if-no-files-found: error
 
   verify:
