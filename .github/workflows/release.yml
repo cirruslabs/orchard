@@ -1,4 +1,4 @@
-name: One-time signing secret correction
+name: Verify the one-time signing correction
 
 on:
   workflow_dispatch:
@@ -11,44 +11,76 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  access:
-    name: Check existing credential access without changing secrets
+  build:
+    name: Re-sign the published binary without changing its application code
     if: github.ref_type == 'tag' && startsWith(github.ref_name, '0.58.1-signing-secret-check.')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     environment: publish
     steps:
-      - name: Use the existing release app for this repository
-        id: app-token
-        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3 # v3.1.1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          app-id: ${{ secrets.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          repositories: orchard
-      - name: Inspect only secret metadata and environment protection
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download the exact published 0.58.0 ARM64 executable
         run: |
-          python3 - <<'PY'
-          import json, os, urllib.error, urllib.request
-          paths = [
-              '/repos/openai/orchard/environments/publish',
-              '/repos/openai/orchard/environments/publish/secrets/MACOS_SIGN_P12',
-              '/repos/openai/orchard/actions/secrets/MACOS_SIGN_P12',
-          ]
-          for path in paths:
-              request = urllib.request.Request('https://api.github.com' + path, headers={
-                  'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
-                  'Accept': 'application/vnd.github+json',
-                  'X-GitHub-Api-Version': '2022-11-28',
-              })
-              try:
-                  with urllib.request.urlopen(request, timeout=20) as response:
-                      data = json.load(response)
-                      print(json.dumps({'path': path, 'status': response.status,
-                          **{key: data.get(key) for key in ('name', 'updated_at', 'protection_rules', 'deployment_branch_policy') if key in data}}))
-              except urllib.error.HTTPError as error:
-                  print(json.dumps({'path': path, 'status': error.code,
-                      'required_permissions': error.headers.get('X-Accepted-GitHub-Permissions')}))
-          print('Read-only access check complete. No secret values were retrieved or changed.')
-          PY
+          mkdir baseline
+          curl -fsSL --retry 3 --max-time 120 https://github.com/openai/orchard/releases/download/0.58.0/orchard-darwin-arm64 -o baseline/orchard
+          printf '%s  %s\n' 8875ad3b34959ca1585860cbbdee447f069846d3aa05ec6d92038640a3b9800e baseline/orchard | sha256sum --check
+          chmod 755 baseline/orchard
+      - name: Prepare the completed signing bundle for this canary
+        run: bash .github/scripts/prepare-signing-certificate.sh
+        env:
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+      - name: Sign and wait for notarization without publishing a release
+        uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7
+        with:
+          distribution: goreleaser-pro
+          version: v2.20.5
+          args: release --skip=publish --snapshot --clean --config .goreleaser.signing-canary.yml --timeout 20m
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_SIGN_P12: ${{ runner.temp }}/orchard-signing.p12
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+      - name: Remove the temporary signing bundle
+        if: always()
+        run: rm -f "$RUNNER_TEMP/orchard-signing.p12"
+      - name: Select only executable artifacts
+        run: |
+          mkdir canary
+          cp baseline/orchard canary/baseline
+          cp dist/orchard-canary-darwin-arm64.tar.gz canary/candidate.tar.gz
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: orchard-signing-comparison
+          path: canary/*
+          retention-days: 7
+          if-no-files-found: error
+
+  verify:
+    name: Compare native signing, execution, and Homebrew installation on macOS 26
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: orchard-signing-comparison
+          path: canary
+      - name: Verify signatures, unchanged code, completion, and Homebrew
+        run: python3 .github/scripts/verify-signing-canary.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: orchard-signing-comparison-report
+          path: signing-report/*
+          retention-days: 7
+          if-no-files-found: error

@@ -1,0 +1,28 @@
+version: 2
+project_name: orchard
+
+builds:
+  - builder: prebuilt
+    goos: [darwin]
+    goarch: [arm64]
+    goarm64: [v8.0]
+    prebuilt:
+      path: baseline/orchard
+    binary: orchard
+
+archives:
+  - name_template: orchard-canary-darwin-arm64
+    formats: [tar.gz]
+
+notarize:
+  macos:
+    - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
+      sign:
+        certificate: '{{ .Env.MACOS_SIGN_P12 }}'
+        password: '{{ .Env.MACOS_SIGN_PASSWORD }}'
+      notarize:
+        issuer_id: '{{ .Env.MACOS_NOTARY_ISSUER_ID }}'
+        key_id: '{{ .Env.MACOS_NOTARY_KEY_ID }}'
+        key: '{{ .Env.MACOS_NOTARY_KEY }}'
+        wait: true
+        timeout: 15m
