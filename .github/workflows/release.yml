@@ -1,4 +1,4 @@
-name: Verify signing directly from the saved secret
+name: Verify published Orchard 0.59.0
 
 on:
   workflow_dispatch:
@@ -6,73 +6,75 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: orchard-signing-secret-correction
-  cancel-in-progress: false
-
 jobs:
-  build:
-    name: Re-sign the published binary without changing its application code
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, '0.58.1-signing-secret-check.')
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    environment: publish
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Download the exact published 0.58.0 ARM64 executable
-        run: |
-          mkdir baseline
-          curl -fsSL --retry 3 --max-time 120 https://github.com/openai/orchard/releases/download/0.58.0/orchard-darwin-arm64 -o baseline/orchard
-          printf '%s  %s\n' 8875ad3b34959ca1585860cbbdee447f069846d3aa05ec6d92038640a3b9800e baseline/orchard | sha256sum --check
-          chmod 755 baseline/orchard
-          mkdir canary
-          cp baseline/orchard canary/baseline
-      - name: Sign and wait for notarization without publishing a release
-        uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7
-        with:
-          distribution: goreleaser-pro
-          version: v2.20.5
-          args: release --skip=publish --snapshot --clean --config .goreleaser.signing-canary.yml --timeout 20m
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
-          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
-          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
-          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
-          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
-      - name: Select only executable artifacts
-        run: |
-          cp dist/orchard-canary-darwin-arm64.tar.gz canary/candidate.tar.gz
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: orchard-signing-comparison
-          path: canary/*
-          retention-days: 7
-          if-no-files-found: error
-
   verify:
-    name: Compare native signing, execution, and Homebrew installation on macOS 26
-    needs: build
+    name: Verify published macOS signatures and Homebrew installation
     runs-on: macos-26
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: orchard-signing-comparison
-          path: canary
-      - name: Verify signatures, unchanged code, completion, and Homebrew
-        run: python3 .github/scripts/verify-signing-canary.py
+      - name: Download and verify the published macOS executables
+        env:
+          RELEASE_VERSION: 0.59.0
+        run: |
+          set -euo pipefail
+          mkdir signing-report
+          cd signing-report
+          base="https://github.com/openai/orchard/releases/download/$RELEASE_VERSION"
+          curl -fsSL --retry 3 --max-time 120 "$base/orchard_${RELEASE_VERSION}_checksums.txt" -o checksums.txt
+          for arch in arm64 amd64; do
+            name="orchard-darwin-$arch"
+            curl -fsSL --retry 3 --max-time 120 "$base/$name" -o "$name"
+            awk -v file="$name" '$2 == file {print}' checksums.txt > "$name.sha256"
+            test "$(wc -l < "$name.sha256" | tr -d ' ')" = 1
+            shasum -a 256 --check "$name.sha256"
+            chmod 755 "$name"
+            codesign -d -r- "$name" 2> "$name.requirement.txt"
+            grep -F 'certificate 1[field.1.2.840.113635.100.6.2.6]' "$name.requirement.txt"
+            codesign --verify --strict --verbose=2 "$name"
+            codesign --verify --strict --verbose=2 -R='identifier orchard and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"' "$name"
+            codesign --verify --strict --check-notarization --verbose=2 "$name"
+          done
+          sw_vers | tee system.txt
+          ./orchard-darwin-arm64 --version | tee version.txt
+          grep -F "$RELEASE_VERSION" version.txt
+          SHELL=/bin/bash ./orchard-darwin-arm64 completion bash > completion.bash
+          test -s completion.bash
+      - name: Install the generated Homebrew formula and verify generated completions
+        env:
+          HOMEBREW_NO_ANALYTICS: '1'
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          TAP_COMMIT: d1669afd0e0a9d5f6d629a83babaf86ec3578966
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          set -euo pipefail
+          brew tap openai/tools
+          tap="$(brew --repository openai/tools)"
+          git -C "$tap" fetch --depth=1 origin "$TAP_COMMIT"
+          git -C "$tap" checkout --detach "$TAP_COMMIT"
+          test "$(git -C "$tap" rev-parse HEAD)" = "$TAP_COMMIT"
+          brew info --json=v2 openai/tools/orchard > signing-report/formula.json
+          python3 - <<'PYTHON'
+          import json
+          from pathlib import Path
+          info = json.loads(Path('signing-report/formula.json').read_text())
+          assert info['formulae'][0]['versions']['stable'] == '0.59.0', info['formulae'][0]['versions']
+          PYTHON
+          brew install openai/tools/orchard 2>&1 | tee signing-report/brew-install.txt
+          orchard --version | tee signing-report/brew-version.txt
+          grep -F '0.59.0' signing-report/brew-version.txt
+          prefix="$(brew --prefix orchard)"
+          test -s "$prefix/etc/bash_completion.d/orchard"
+          test -s "$prefix/share/zsh/site-functions/_orchard"
+          test -s "$prefix/share/fish/vendor_completions.d/orchard.fish"
+          SHELL=/bin/bash "$prefix/bin/orchard" completion bash > signing-report/brew-completion.bash
+          test -s signing-report/brew-completion.bash
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
-          name: orchard-signing-comparison-report
-          path: signing-report/*
+          name: orchard-0.59.0-verification
+          path: |
+            signing-report/*
+            !signing-report/orchard-darwin-arm64
+            !signing-report/orchard-darwin-amd64
           retention-days: 7
           if-no-files-found: error
