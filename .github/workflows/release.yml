@@ -28,6 +28,8 @@ jobs:
           curl -fsSL --retry 3 --max-time 120 https://github.com/openai/orchard/releases/download/0.58.0/orchard-darwin-arm64 -o baseline/orchard
           printf '%s  %s\n' 8875ad3b34959ca1585860cbbdee447f069846d3aa05ec6d92038640a3b9800e baseline/orchard | sha256sum --check
           chmod 755 baseline/orchard
+          mkdir canary
+          cp baseline/orchard canary/baseline
       - name: Prepare the completed signing bundle for this canary
         run: bash .github/scripts/prepare-signing-certificate.sh
         env:
@@ -52,8 +54,6 @@ jobs:
         run: rm -f "$RUNNER_TEMP/orchard-signing.p12"
       - name: Select only executable artifacts
         run: |
-          mkdir canary
-          cp baseline/orchard canary/baseline
           cp dist/orchard-canary-darwin-arm64.tar.gz canary/candidate.tar.gz
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
