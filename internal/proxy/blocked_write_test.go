@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const reversedTestSuffix = "/reversed"
+
 // These peers model a connection without write-side shutdown support. One copy
 // finishes only once the reverse copy is blocked inside the destination's Write.
 type blockedWritePeer struct {
@@ -63,7 +65,7 @@ func TestConnectionsUnblocksDestinationWrites(t *testing.T) {
 		for _, reverse := range []bool{false, true} {
 			name := firstError.Error()
 			if reverse {
-				name += "/reversed"
+				name += reversedTestSuffix
 			}
 			t.Run(name, func(t *testing.T) {
 				source := &sendingPeer{Reader: bytes.NewReader([]byte("synthetic payload")), closed: make(chan struct{})}
@@ -112,7 +114,7 @@ func TestConnectionsIgnoresEOFOnClose(t *testing.T) {
 		for _, closeErr := range []error{io.EOF, fmt.Errorf("SSH channel closed: %w", io.EOF)} {
 			name := closeErr.Error()
 			if reverse {
-				name += "/reversed"
+				name += reversedTestSuffix
 			}
 			t.Run(name, func(t *testing.T) {
 				source := &sendingPeer{Reader: bytes.NewReader([]byte("payload")), closed: make(chan struct{})}
@@ -205,7 +207,7 @@ func TestConnectionsPreservesWriteErrorsBeforeShutdown(t *testing.T) {
 		} {
 			name := writeErr.Error()
 			if reverse {
-				name += "/reversed"
+				name += reversedTestSuffix
 			}
 			t.Run(name, func(t *testing.T) {
 				source := &sendingPeer{Reader: bytes.NewReader([]byte("unwritten payload")), closed: make(chan struct{})}
