@@ -9,6 +9,7 @@ import (
 	"github.com/cirruslabs/orchard/internal/worker/vmmanager/base"
 	"github.com/cirruslabs/orchard/internal/worker/vmmanager/synthetic"
 	v1 "github.com/cirruslabs/orchard/pkg/resource/v1"
+	"github.com/samber/mo"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
@@ -49,7 +50,11 @@ func (vm *wireGuardTestVM) ClearWireGuard(context.Context) error {
 func newWireGuardTestVM(t *testing.T) (*Worker, *wireGuardTestVM) {
 	t.Helper()
 	logger := zap.NewNop().Sugar()
-	worker := &Worker{logger: logger, runtime: runtime.NewSynthetic()}
+	worker := &Worker{
+		logger:               logger,
+		runtime:              runtime.NewSynthetic(),
+		softnetPolicyUpdates: mo.Some(true),
+	}
 	vm := &wireGuardTestVM{
 		VM: &synthetic.VM{VM: base.NewVM(v1.VM{}, ondiskname.OnDiskName{}, logger)},
 		resource: v1.VM{
@@ -75,6 +80,28 @@ func monitorWireGuard(t *testing.T, worker *Worker, vm *wireGuardTestVM, desired
 	require.NoError(t, worker.monitorRunningVM(t.Context(), desired, vm, func(context.Context, v1.VM) error {
 		return nil
 	}))
+}
+
+func TestWireGuardAttachmentWithoutControlChannel(t *testing.T) {
+	worker, vm := newWireGuardTestVM(t)
+	worker.softnetPolicyUpdates = mo.Some(false)
+	desired := vm.Resource()
+	vm.resource.WireGuard = nil
+
+	desired.Generation++
+	monitorWireGuard(t, worker, vm, &desired)
+	require.Contains(t, desired.StatusMessage, "Softnet control channel")
+	require.Less(t, desired.ObservedGeneration, desired.Generation)
+	require.Nil(t, vm.Resource().WireGuard)
+	require.True(t, vm.Running())
+
+	desired.WireGuard = nil
+	desired.Generation++
+	monitorWireGuard(t, worker, vm, &desired)
+	require.Empty(t, desired.StatusMessage)
+	require.Zero(t, vm.clearCalls)
+	require.Equal(t, desired.Generation, desired.ObservedGeneration)
+	require.True(t, vm.Running())
 }
 
 func TestWireGuardRetriesWithoutGenerationChanges(t *testing.T) {

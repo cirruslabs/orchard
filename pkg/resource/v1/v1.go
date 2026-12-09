@@ -232,22 +232,13 @@ func (vm *VM) ValidateSpecUpdate(requested *VM) error {
 }
 
 func (vm *VM) ValidateStateUpdate(report *VM) error {
-	// Enable for optimistic concurrency control based on the "uid" field
-	if report.UID != "" && report.UID != vm.UID {
-		return errors.New("VM UID does not match")
-	}
-
 	// A stale report can clear the gateway even after the configuration has been removed
 	if vm.WireGuard != nil || vm.ObservedWireGuard != nil {
 		switch {
-		case report.UID == "":
-			return errors.New("VM UID is required for a WireGuard state update")
 		case vm.Worker == "":
 			return errors.New("VM has no assigned worker")
 		case report.Worker != vm.Worker:
 			return errors.New("VM worker does not match")
-		case report.RestartCount != vm.RestartCount:
-			return errors.New("VM restart count does not match")
 		case report.Generation != vm.Generation:
 			return errors.New("VM generation does not match")
 		}

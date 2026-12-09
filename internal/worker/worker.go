@@ -724,9 +724,15 @@ func (worker *Worker) monitorRunningVM(
 
 	// Determine the WireGuard tunnel status
 	var observedWireGuard *v1.WireGuardStatus
+	hasControl := worker.softnetPolicyUpdates.OrElse(false)
+	statusMessage := vm.StatusMessage()
 
 	if running {
 		switch {
+		case vmResource.WireGuard != nil && !hasControl:
+			// Recording the tunnel would make withdrawal wait on a channel that never existed.
+			statusMessage = "WireGuard requires the Softnet control channel"
+			deferSpecReconciliation = true
 		case vmResource.WireGuard != nil && currentVMResource.Generation != vmResource.Generation:
 			currentVMResource.WireGuard = vmResource.WireGuard
 			appliedInPlace = true
@@ -743,17 +749,19 @@ func (worker *Worker) monitorRunningVM(
 		}
 	}
 
-	// Advance the generation only if no other specification changes remain
-	if appliedInPlace {
-		if v1.SemanticallyEqual(currentVMResource.VMSpec, vmResource.VMSpec) {
-			currentVMResource = *vmResource
-		}
+	// Withdrawing a rejected attachment can restore the running spec without any work.
+	if running && currentVMResource.ObservedGeneration != vmResource.Generation &&
+		v1.SemanticallyEqual(currentVMResource.VMSpec, vmResource.VMSpec) {
+		currentVMResource = *vmResource
+		appliedInPlace = true
+	}
 
+	if appliedInPlace {
 		vm.SetResource(currentVMResource)
 	}
 
 	// Configure the tunnel only when the requested VM generation is running
-	if running && vmResource.WireGuard != nil && currentVMResource.Generation == vmResource.Generation {
+	if running && hasControl && vmResource.WireGuard != nil && currentVMResource.Generation == vmResource.Generation {
 		var err error
 
 		observedWireGuard, err = vm.SetWireGuard(ctx, *vmResource.WireGuard)
@@ -767,6 +775,19 @@ func (worker *Worker) monitorRunningVM(
 		worker.reconcileRunningVM(vmResource, vm) //nolint:contextcheck // Event streams outlive sync sessions.
 	}
 
+	if worker.updateObservedState(vmResource, vm, observedWireGuard, statusMessage) {
+		return updateVM(ctx, *vmResource)
+	}
+
+	return nil
+}
+
+func (worker *Worker) updateObservedState(
+	vmResource *v1.VM,
+	vm vmmanager.VM,
+	observedWireGuard *v1.WireGuardStatus,
+	statusMessage string,
+) bool {
 	var updateNeeded bool
 
 	if (worker.runtime.ID() == v1.RuntimeTart || worker.runtime.Synthetic()) &&
@@ -780,8 +801,8 @@ func (worker *Worker) monitorRunningVM(
 		updateNeeded = true
 	}
 
-	if vmResource.StatusMessage != vm.StatusMessage() {
-		vmResource.StatusMessage = vm.StatusMessage()
+	if vmResource.StatusMessage != statusMessage {
+		vmResource.StatusMessage = statusMessage
 
 		updateNeeded = true
 	}
@@ -799,11 +820,7 @@ func (worker *Worker) monitorRunningVM(
 		}
 	}
 
-	if updateNeeded {
-		return updateVM(ctx, *vmResource)
-	}
-
-	return nil
+	return updateNeeded
 }
 
 func (worker *Worker) reconcileEndpoints(

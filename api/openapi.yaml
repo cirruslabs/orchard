@@ -1063,6 +1063,7 @@ components:
         WireGuard tunnel with one peer and one IPv4 prefix. Requires Softnet
         to be enabled. Omit `peers` or use `[]` to remove the peer; omit
         `wireGuard` or use `null` on PUT to remove the tunnel.
+        Tunnel traffic bypasses `netSoftnetAllow` and `netSoftnetBlock` rules.
         See `observedWireGuard` for the generated public key and UDP port.
       required: [address, routes]
       properties:

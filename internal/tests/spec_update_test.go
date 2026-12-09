@@ -509,21 +509,20 @@ func checkWireGuardVMReplacement(
 	stale.Status = v1.VMStatusFailed
 	_, err = vms.UpdateState(ctx, stale)
 	require.ErrorAs(t, err, &apiErr)
-	require.Equal(t, http.StatusPreconditionFailed, apiErr.StatusCode)
-	require.ErrorContains(t, err, "UID")
+	require.Equal(t, http.StatusNotFound, apiErr.StatusCode)
 
 	current, err := vms.Get(ctx, replacement.Name)
 	require.NoError(t, err)
 	require.Equal(t, replacement.Status, current.Status)
 
-	// A VM without WireGuard accepts a legacy report with no UID
+	// Even a VM without WireGuard requires a matching UID.
 	legacy := *current
 	legacy.UID = ""
-	reported, err := vms.UpdateState(ctx, legacy)
-	require.NoError(t, err)
-	require.Equal(t, replacement.UID, reported.UID)
+	_, err = vms.UpdateState(ctx, legacy)
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusNotFound, apiErr.StatusCode)
 
-	report := *reported
+	report := *current
 	report.ObservedWireGuard = &v1.WireGuardStatus{PublicKey: wireGuard.Peers[0].PublicKey, ListenPort: 51820}
 	_, err = vms.UpdateState(ctx, report)
 	require.ErrorAs(t, err, &apiErr)
@@ -557,8 +556,15 @@ func checkWireGuardVMReplacement(
 	require.Equal(t, desired.NetSoftnetBlock, attached.NetSoftnetBlock)
 	require.Equal(t, replacement.Generation+1, attached.Generation)
 
+	invalid := currentVM(t)
+	invalid.WireGuard.Peers[0].PublicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	_, err = vms.Update(ctx, *invalid)
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusPreconditionFailed, apiErr.StatusCode)
+
 	unchanged, err := vms.Update(ctx, *currentVM(t))
 	require.NoError(t, err)
+	require.Equal(t, attached.WireGuard, unchanged.WireGuard)
 	require.Equal(t, attached.Generation, unchanged.Generation)
 
 	// A full replacement without peers withdraws the peer and keeps the reserved route
@@ -691,12 +697,9 @@ func TestWireGuardRuntimeConfiguration(t *testing.T) {
 	require.Equal(t, enrolled.ObservedWireGuard, attached.ObservedWireGuard)
 	require.Equal(t, enrolled.ObservedWireGuard, withdrawn.ObservedWireGuard)
 
-	// The worker must report observations for the current VM and generation
+	// Only the assigned worker may report observations for the current generation.
 	for _, change := range []func(*v1.VM){
-		func(vm *v1.VM) { vm.UID = "previous" },
-		func(vm *v1.VM) { vm.UID = "" },
 		func(vm *v1.VM) { vm.Worker += "-previous" },
-		func(vm *v1.VM) { vm.RestartCount++ },
 		func(vm *v1.VM) { vm.Generation = attached.Generation },
 	} {
 		stale := *withdrawn
@@ -731,18 +734,9 @@ func TestWireGuardRuntimeConfiguration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, pid, currentPID)
 
-	// A configured VM withdraws readiness while stopped and confirms a fresh gateway after restart
-	reenrolled.PowerState = v1.PowerStateStopped
-	stopped, err := vms.Update(ctx, *reenrolled)
-	require.NoError(t, err)
-	stopped = awaitVM(func(vm *v1.VM) bool {
-		return vm.ObservedGeneration == stopped.Generation && vm.ObservedWireGuard == nil &&
-			v1.ConditionIsFalse(vm.Conditions, v1.ConditionTypeRunning)
-	})
-	require.Equal(t, reenrolled.WireGuard, stopped.WireGuard)
-
-	stopped.PowerState = v1.PowerStateRunning
-	restarted, err := vms.Update(ctx, *stopped)
+	// Changing USB passthrough restarts Tart. An explicit stop is terminal.
+	reenrolled.USBAccessories = !reenrolled.USBAccessories
+	restarted, err := vms.Update(ctx, *reenrolled)
 	require.NoError(t, err)
 	restarted = awaitVM(func(vm *v1.VM) bool {
 		return vm.ObservedGeneration == restarted.Generation && vm.ObservedWireGuard != nil &&
@@ -750,6 +744,16 @@ func TestWireGuardRuntimeConfiguration(t *testing.T) {
 	})
 	require.Equal(t, uid, restarted.UID)
 	require.NotEqual(t, reenrolled.ObservedWireGuard.PublicKey, restarted.ObservedWireGuard.PublicKey)
+
+	restarted.PowerState = v1.PowerStateStopped
+	stopped, err := vms.Update(ctx, *restarted)
+	require.NoError(t, err)
+
+	stopped = awaitVM(func(vm *v1.VM) bool {
+		return vm.ObservedGeneration == stopped.Generation && vm.ObservedWireGuard == nil &&
+			v1.ConditionIsFalse(vm.Conditions, v1.ConditionTypeRunning)
+	})
+	require.Equal(t, reenrolled.WireGuard, stopped.WireGuard)
 }
 
 func TestSpecUpdatePowerStateSuspend(t *testing.T) {

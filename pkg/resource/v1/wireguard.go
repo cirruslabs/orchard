@@ -52,8 +52,8 @@ func (wireGuard WireGuardSpec) Validate() error {
 }
 
 func (peer WireGuardPeer) Validate() error {
-	if peer.PublicKey == "" {
-		return errors.New("peer public key is required")
+	if !validWireGuardPublicKey(peer.PublicKey) {
+		return errors.New("invalid WireGuard peer public key")
 	}
 	if peer.Endpoint == "" {
 		return errors.New("peer endpoint is required")
