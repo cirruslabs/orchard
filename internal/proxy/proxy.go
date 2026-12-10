@@ -26,12 +26,6 @@ func Connections(left io.ReadWriteCloser, right io.ReadWriteCloser) (finalErr er
 	leftErrCh := make(chan error, 1)
 	rightErrCh := make(chan error, 1)
 
-	recordErr := func(newErr error) {
-		if newErr != nil && finalErr == nil {
-			finalErr = newErr
-		}
-	}
-
 	go func() {
 		_, err := io.Copy(left, right)
 		rightErrCh <- err
@@ -42,23 +36,55 @@ func Connections(left io.ReadWriteCloser, right io.ReadWriteCloser) (finalErr er
 		leftErrCh <- err
 	}()
 
-	// Wait for some goroutine and then unlock the other goroutine
-	// by closing its source io.Reader
+	// Keep the existing close-on-first-completion policy and close order.
 	select {
 	case err := <-rightErrCh:
-		recordErr(err)
-		recordErr(left.Close())
-		recordErr(<-leftErrCh)
+		return finishCopies(err, leftErrCh, left, right)
 	case err := <-leftErrCh:
-		recordErr(err)
-		recordErr(right.Close())
-		recordErr(<-rightErrCh)
+		return finishCopies(err, rightErrCh, right, left)
+	}
+}
+
+// finishCopies records results published before teardown as transfer results.
+// Only results still outstanding at the shutdown boundary use cleanup filtering.
+func finishCopies(firstErr error, remaining <-chan error, first, second io.Closer) error {
+	var finalErr error
+	// The first completed copy has not been interrupted by our shutdown.
+	// Preserve its I/O error, including EOF or a closed-connection error
+	// returned by a destination Write with bytes still outstanding.
+	recordPrimaryErr := func(newErr error) {
+		if newErr != nil && finalErr == nil {
+			finalErr = newErr
+		}
+	}
+	// An SSH channel can return EOF on normal Close. Closing either
+	// connection can also interrupt the other copy's Read or Write.
+	recordShutdownErr := func(newErr error) {
+		if newErr == nil || errors.Is(newErr, io.EOF) || errors.Is(newErr, net.ErrClosed) ||
+			strings.Contains(newErr.Error(), "use of closed network connection") {
+			return
+		}
+		if finalErr == nil {
+			finalErr = newErr
+		}
 	}
 
-	if finalErr != nil && strings.Contains(finalErr.Error(), "use of closed network connection") {
-		finalErr = nil
+	recordPrimaryErr(firstErr)
+	// Both buffered copy results may be ready when the first is selected.
+	// A ready result cannot have been caused by our subsequent Close calls.
+	select {
+	case err := <-remaining:
+		recordPrimaryErr(err)
+		remaining = nil
+	default:
 	}
 
+	// Close both endpoints: the remaining copy may be blocked in Write.
+	recordShutdownErr(first.Close())
+	recordShutdownErr(second.Close())
+	if remaining != nil {
+		recordShutdownErr(<-remaining)
+	}
 	return finalErr
 }
 
