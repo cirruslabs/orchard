@@ -2,8 +2,12 @@ package worker
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http/httptrace"
 
 	"github.com/cirruslabs/orchard/internal/proxy"
 	"github.com/cirruslabs/orchard/internal/worker/socketalias"
@@ -55,6 +59,45 @@ func (worker *Worker) handlePortForwardV2(ctx context.Context, portForward *v1.P
 		stopClosing := context.AfterFunc(ctx, func() { _ = vmConn.Close() })
 		defer stopClosing()
 	}
+
+	// Identify the callback setup stage without logging credentials or request URLs.
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn: func(_ string) {
+			worker.logger.Infow("port forwarding callback starting", "session", portForward.Session)
+		},
+		TLSHandshakeStart: func() {
+			worker.logger.Infow("port forwarding callback TLS starting", "session", portForward.Session)
+		},
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			worker.logger.Infow("port forwarding callback TLS completed",
+				"session", portForward.Session,
+				"success", err == nil,
+				"eof", errors.Is(err, io.EOF),
+				"error_type", fmt.Sprintf("%T", err),
+			)
+		},
+		GotConn: func(info httptrace.GotConnInfo) {
+			worker.logger.Infow("port forwarding callback connection",
+				"session", portForward.Session,
+				"local", info.Conn.LocalAddr().String(),
+				"remote", info.Conn.RemoteAddr().String(),
+				"reused", info.Reused,
+				"was_idle", info.WasIdle,
+				"idle_time", info.IdleTime,
+			)
+		},
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			worker.logger.Infow("port forwarding callback request written",
+				"session", portForward.Session,
+				"success", info.Err == nil,
+				"eof", errors.Is(info.Err, io.EOF),
+				"error_type", fmt.Sprintf("%T", info.Err),
+			)
+		},
+		GotFirstResponseByte: func() {
+			worker.logger.Infow("port forwarding callback response started", "session", portForward.Session)
+		},
+	})
 
 	// Respond
 	netConn, err := worker.client.RPC().RespondPortForward(ctx, portForward.Session, errorMessage)

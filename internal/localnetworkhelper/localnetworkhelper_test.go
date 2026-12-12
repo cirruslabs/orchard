@@ -5,6 +5,7 @@ package localnetworkhelper //nolint:testpackage // Stream and cancellation tests
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -178,6 +179,55 @@ func TestDescriptorAfterSplitResponseRemainsWithItsResponse(t *testing.T) {
 	require.Equal(t, socket.LocalAddr(), reply.conn.LocalAddr())
 }
 
+func TestResponseFailureCleanup(t *testing.T) {
+	helper, sender := newResponseTestHelper(t)
+	file, err := os.CreateTemp(t.TempDir(), "not-a-socket")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, file.Close()) })
+
+	replyCh := make(chan dialReply, 1)
+	helper.requestsProcessed.Store("file", dialRequest{replyCh: replyCh})
+	response, err := json.Marshal(socketResponse{Token: "file"})
+	require.NoError(t, err)
+
+	_, _, err = sender.WriteMsgUnix(response, unix.UnixRights(int(file.Fd())), nil)
+	require.NoError(t, err)
+
+	finished := make(chan struct{})
+	go func() {
+		helper.handleResponses()
+		close(finished)
+	}()
+	t.Cleanup(func() {
+		_ = sender.CloseWrite()
+
+		select {
+		case <-finished:
+		case <-time.After(helperTestTimeout):
+			t.Fatal("response reader did not stop")
+		}
+	})
+
+	var acknowledgment map[string]any
+	require.NoError(t, json.NewDecoder(sender).Decode(&acknowledgment))
+	require.Equal(t, "file", acknowledgment["token"])
+	require.Equal(t, true, acknowledgment["acknowledged"])
+
+	select {
+	case reply := <-replyCh:
+		require.ErrorContains(t, reply.err, "failed to convert netFile to netConn")
+		require.Nil(t, reply.conn)
+	case <-time.After(helperTestTimeout):
+		t.Fatal("conversion failure was not delivered")
+	}
+
+	require.NoError(t, json.NewEncoder(sender).Encode(socketResponse{Token: "unknown"}))
+	_, err = sender.Read(make([]byte, 1))
+	require.ErrorIs(t, err, io.EOF)
+	require.NotNil(t, helper.err.Load())
+	require.ErrorContains(t, *helper.err.Load(), "non-existent request")
+}
+
 func newResponseTestHelper(t *testing.T) (*LocalNetworkHelper, *net.UnixConn) {
 	t.Helper()
 
@@ -189,14 +239,23 @@ func newResponseTestHelper(t *testing.T) (*LocalNetworkHelper, *net.UnixConn) {
 		os.NewFile(uintptr(fds[1]), "sender"),
 	}
 	for _, file := range files {
-		t.Cleanup(func() { require.NoError(t, file.Close()) })
+		t.Cleanup(func() {
+			if err := file.Close(); !errors.Is(err, os.ErrClosed) {
+				require.NoError(t, err)
+			}
+		})
 	}
 
 	var conns [2]*net.UnixConn
 	for i, file := range files {
 		conn, err := net.FileConn(file)
 		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, conn.Close()) })
+		t.Cleanup(func() {
+			if err := conn.Close(); !errors.Is(err, net.ErrClosed) {
+				require.NoError(t, err)
+			}
+		})
+		require.NoError(t, file.Close())
 
 		unixConn, ok := conn.(*net.UnixConn)
 		require.True(t, ok)

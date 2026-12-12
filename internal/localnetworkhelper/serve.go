@@ -10,21 +10,26 @@ import (
 	"io"
 	"net"
 	"os"
+	"sync"
 	"sync/atomic"
 	"syscall"
 
+	"github.com/puzpuzpuz/xsync/v4"
 	"golang.org/x/sys/unix"
 )
 
 type helper struct {
-	err atomic.Pointer[error]
+	err             atomic.Pointer[error]
+	acknowledgments *xsync.Map[string, chan struct{}]
 }
 
 // Serve implements a privileged component of the macOS "Local Network" permission helper.
 //
 // It listens for net.Dial requests, performs the dialing and sends the results back.
 func Serve(fd int) error {
-	helper := &helper{}
+	helper := &helper{
+		acknowledgments: xsync.NewMap[string, chan struct{}](),
+	}
 
 	// Convert our end of the socketpair(2) to a *unix.Conn
 	file := os.NewFile(uintptr(fd), "")
@@ -44,6 +49,14 @@ func Serve(fd int) error {
 		return fmt.Errorf("expected *net.UnixConn, got %T", conn)
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	var handlers sync.WaitGroup
+	defer func() {
+		cancel()
+		_ = unixConn.Close()
+		handlers.Wait()
+	}()
+
 	// A request can span multiple reads from the stream socket.
 	decoder := json.NewDecoder(unixConn)
 
@@ -55,6 +68,10 @@ func Serve(fd int) error {
 
 		var request socketRequest
 		if err := decoder.Decode(&request); err != nil {
+			if helperErr := helper.err.Load(); helperErr != nil {
+				return *helperErr
+			}
+
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
@@ -62,16 +79,32 @@ func Serve(fd int) error {
 			return fmt.Errorf("failed to unmarshal privileged socket request: %w", err)
 		}
 
-		// Handle request concurrently
-		go func() {
-			if err := helper.handleRequest(unixConn, request); err != nil {
-				helper.err.CompareAndSwap(nil, &err)
+		if request.Acknowledged {
+			acknowledged, ok := helper.acknowledgments.LoadAndDelete(request.Token)
+			if !ok {
+				return fmt.Errorf("got acknowledgment for a non-existent request %q", request.Token)
 			}
-		}()
+
+			close(acknowledged)
+
+			continue
+		}
+
+		// Handle request concurrently
+		handlers.Go(func() {
+			if err := helper.handleRequest(ctx, unixConn, request); err != nil {
+				helper.err.CompareAndSwap(nil, &err)
+				_ = unixConn.Close()
+			}
+		})
 	}
 }
 
-func (helper *helper) handleRequest(unixConn *net.UnixConn, privilegedSocketRequest socketRequest) error {
+func (helper *helper) handleRequest(
+	ctx context.Context,
+	unixConn *net.UnixConn,
+	privilegedSocketRequest socketRequest,
+) error {
 	privilegedSocketResponse := socketResponse{
 		Token: privilegedSocketRequest.Token,
 	}
@@ -79,7 +112,7 @@ func (helper *helper) handleRequest(unixConn *net.UnixConn, privilegedSocketRequ
 	var oob []byte
 
 	netConn, err := (&net.Dialer{}).DialContext(
-		context.Background(),
+		ctx,
 		privilegedSocketRequest.Network,
 		privilegedSocketRequest.Addr,
 	)
@@ -118,9 +151,25 @@ func (helper *helper) handleRequest(unixConn *net.UnixConn, privilegedSocketRequ
 		return fmt.Errorf("failed to marshal privileged socket response: %w", err)
 	}
 
+	var acknowledged chan struct{}
+	if privilegedSocketResponse.Error == "" {
+		acknowledged = make(chan struct{})
+		helper.acknowledgments.Store(privilegedSocketRequest.Token, acknowledged)
+		defer helper.acknowledgments.Delete(privilegedSocketRequest.Token)
+	}
+
 	_, _, err = unixConn.WriteMsgUnix(privilegedSocketResponseJSONBytes, oob, nil)
 	if err != nil {
 		return fmt.Errorf("failed to write to unix socket: %w", err)
+	}
+
+	if acknowledged != nil {
+		// macOS can invalidate a queued socket if its sender closes it before recvmsg.
+		select {
+		case <-acknowledged:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 
 	return nil

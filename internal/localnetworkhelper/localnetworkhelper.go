@@ -26,9 +26,10 @@ const (
 )
 
 type socketRequest struct {
-	Token   string `json:"token"`
-	Network string `json:"network"`
-	Addr    string `json:"addr"`
+	Token        string `json:"token"`
+	Network      string `json:"network"`
+	Addr         string `json:"addr"`
+	Acknowledged bool   `json:"acknowledged,omitempty"`
 }
 
 type socketResponse struct {
@@ -217,6 +218,8 @@ func (localNetworkHelper *LocalNetworkHelper) handleRequests() {
 }
 
 func (localNetworkHelper *LocalNetworkHelper) handleResponses() {
+	defer localNetworkHelper.unixConn.Close()
+
 	buf := make([]byte, responseBufferSize)
 	oob := make([]byte, responseBufferSize)
 	var pending []byte
@@ -321,6 +324,27 @@ func (localNetworkHelper *LocalNetworkHelper) handleResponses() {
 			}
 
 			netConn, err := handleResponse(privilegedSocketResponse, fd)
+			if privilegedSocketResponse.Error == "" {
+				ackErr := json.NewEncoder(localNetworkHelper.unixConn).Encode(socketRequest{
+					Token:        privilegedSocketResponse.Token,
+					Acknowledged: true,
+				})
+				if ackErr != nil {
+					if netConn != nil {
+						ackErr = errors.Join(ackErr, netConn.Close())
+					}
+
+					ackErr = errors.Join(
+						fmt.Errorf("failed to acknowledge socket receipt: %w", ackErr),
+						localNetworkHelper.unixConn.Close(),
+					)
+					localNetworkHelper.err.CompareAndSwap(nil, &ackErr)
+					processedRequest.replyCh <- dialReply{err: errors.Join(err, ackErr)}
+
+					return
+				}
+			}
+
 			processedRequest.replyCh <- dialReply{
 				conn: netConn,
 				err:  err,

@@ -9,10 +9,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	_ "net/http/pprof"
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/cirruslabs/orchard/internal/bootstraptoken"
 	"github.com/cirruslabs/orchard/internal/dialer"
@@ -106,6 +108,7 @@ func newRunCommand() *cobra.Command {
 
 func runWorker(cmd *cobra.Command, args []string) (err error) {
 	var clientOpts []client.Option
+	var logger *zap.Logger
 
 	workerOpts := []worker.Option{
 		worker.WithName(name),
@@ -123,7 +126,19 @@ func runWorker(cmd *cobra.Command, args []string) (err error) {
 		}
 
 		dialer := dialer.DialFunc(func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return localNetworkHelper.PrivilegedDialContext(ctx, network, addr)
+			conn, err := localNetworkHelper.PrivilegedDialContext(ctx, network, addr)
+			if err != nil {
+				return conn, err
+			}
+
+			if network != "tcp" || httptrace.ContextClientTrace(ctx) == nil {
+				return conn, nil
+			}
+
+			return &callbackReadConn{
+				Conn:   conn,
+				logger: logger.Sugar(),
+			}, nil
 		})
 
 		clientOpts = append(clientOpts, client.WithDialer(dialer))
@@ -171,7 +186,7 @@ func runWorker(cmd *cobra.Command, args []string) (err error) {
 	}
 
 	// Initialize the logger
-	logger, err := createLogger()
+	logger, err = createLogger()
 	if err != nil {
 		return err
 	}
@@ -242,6 +257,32 @@ func runWorker(cmd *cobra.Command, args []string) (err error) {
 	}
 
 	return group.Wait()
+}
+
+type callbackReadConn struct {
+	net.Conn
+
+	logger   *zap.SugaredLogger
+	received atomic.Int64
+}
+
+var _ net.Conn = (*callbackReadConn)(nil)
+
+func (conn *callbackReadConn) Read(buffer []byte) (int, error) {
+	read, err := conn.Conn.Read(buffer)
+	received := conn.received.Add(int64(read))
+	if errors.Is(err, io.EOF) {
+		conn.logger.Infow("port forwarding callback socket read EOF",
+			"local", conn.LocalAddr().String(),
+			"remote", conn.RemoteAddr().String(),
+			"requested_bytes", len(buffer),
+			"bytes_read", read,
+			"bytes_received", received,
+			"error_type", fmt.Sprintf("%T", err),
+		)
+	}
+
+	return read, err
 }
 
 func readBootstrapToken() (string, error) {
